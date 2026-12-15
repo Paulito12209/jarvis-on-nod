@@ -336,8 +336,9 @@ class Conversation:
             if self._current(turn):
                 self.attention.open_window()
                 self.last_answer = time.monotonic()
-                if self.s.show_times and times.first_audio:
-                    self.out(times.summary(self.s.pause))
+                if times.first_audio:
+                    if self.s.show_times:
+                        self.out(times.summary(self.s.pause))
                     self.emit("zeit", sekunden=round(times.first_audio - times.end_of_speech, 2),
                               text=times.summary(self.s.pause))
                 if self.thinker and not goodbye:

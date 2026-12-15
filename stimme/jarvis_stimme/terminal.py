@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import select
 import shutil
 import signal
 import sys
@@ -20,11 +21,18 @@ OWN_NAME = "✏️  Eigenen Namen eingeben"
 def _read_key(fd: int) -> str:
     ch = os.read(fd, 1)
     if ch == b"\x1b":
-        seq = os.read(fd, 2)
+        seq = b""
+        while len(seq) < 2:
+            if not select.select([fd], [], [], 0.1)[0]:
+                raise KeyboardInterrupt
+            part = os.read(fd, 1)
+            if not part:
+                raise EOFError
+            seq += part
         return {b"[A": "up", b"[B": "down", b"OA": "up", b"OB": "down"}.get(seq, "esc")
     if ch in (b"\r", b"\n"):
         return "enter"
-    if ch == b"\x03":
+    if ch in (b"", b"\x03", b"\x04"):
         raise KeyboardInterrupt
     if ch in (b"k", b"w"):
         return "up"
@@ -37,11 +45,20 @@ def _read_key(fd: int) -> str:
 
 def choose(title: str, options: list[str], default: int = 0, out=sys.stdout) -> int:
     """Let the user pick with ↑/↓ and Enter (or a number). Falls back to typing a number."""
-    if not (sys.stdin.isatty() and out.isatty()):
-        for i, o in enumerate(options, 1):
-            print(f"  {i}) {o}")
-        ans = input(f"  {title} [{default + 1}] ").strip()
-        return int(ans) - 1 if ans.isdigit() and 1 <= int(ans) <= len(options) else default
+    cols, rows = shutil.get_terminal_size((80, 24))
+    # Cursor jumps only work when each choice fits on one line.
+    if (os.name == "nt" or not (sys.stdin.isatty() and out.isatty())
+            or rows <= len(options) or any(len(label) + 9 > cols for label in options)):
+        print(f"  {title}", file=out)
+        for i, label in enumerate(options, 1):
+            print(f"  {i}) {label}", file=out)
+        while True:
+            ans = input(f"  Zahl eingeben und Enter drücken [{default + 1}] ").strip()
+            if not ans:
+                return default
+            if ans in {str(n) for n in range(1, len(options) + 1)}:
+                return int(ans) - 1
+            print(f"  Bitte wähle eine Zahl von 1 bis {len(options)}.", file=out)
 
     import termios
     import tty
@@ -50,31 +67,33 @@ def choose(title: str, options: list[str], default: int = 0, out=sys.stdout) -> 
     old = termios.tcgetattr(fd)
     idx = default
 
-    def draw(first: bool = False):
-        if not first:
-            out.write(f"\x1b[{len(options)}A")
-        for i, o in enumerate(options):
-            mark = "\x1b[36m❯ \x1b[1m" if i == idx else "  \x1b[2m"
-            out.write(f"\r\x1b[2K  {mark}{o}\x1b[0m\n")
-        out.flush()
+    def row(i):
+        mark = "\x1b[36;1m❯" if i == idx else " "
+        return f"\r\x1b[2K {mark} [{i+1}] {options[i]}\x1b[0m"
 
-    out.write(f"  {title}  \x1b[2m(↑/↓ und Enter)\x1b[0m\n\x1b[?25l")
-    draw(first=True)
     try:
         tty.setcbreak(fd)
+        out.write(f"  {title}\n  ↑ ↓ wählen · Enter bestätigen · Zahl direkt wählen · Esc abbrechen\n"
+                  "\x1b[?25l" + "".join(row(i) + "\n" for i in range(len(options))))
+        out.flush()
         while True:
             key = _read_key(fd)
+            prev = idx
             if key == "up":
                 idx = (idx - 1) % len(options)
             elif key == "down":
                 idx = (idx + 1) % len(options)
             elif key.isdigit() and 1 <= int(key) <= len(options):
                 idx = int(key) - 1
-                draw()
-                break
             elif key == "enter":
                 break
-            draw()
+            else:
+                continue
+            if idx != prev:
+                out.write("".join(f"\x1b7\x1b[{len(options)-i}A{row(i)}\x1b8" for i in (prev, idx)))
+                out.flush()
+            if key.isdigit():
+                break
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
         out.write("\x1b[?25h")
@@ -108,7 +127,9 @@ class StatusLine:
         self.enabled = out.isatty() and os.environ.get("TERM", "") not in ("", "dumb")
         self.fields: dict[str, str] = {}
         self.order = ["name", "modell", "kontext", "mikro", "zeit", "zustand"]
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
+        self._cols = 80
+        self._previous = None
         self._rows = 0
 
     def start(self) -> None:
@@ -116,26 +137,33 @@ class StatusLine:
             return
         self._setup()
         try:
-            signal.signal(signal.SIGWINCH, lambda *_: self._setup())
+            self._previous = signal.signal(signal.SIGWINCH, lambda *_: self._setup())
         except (ValueError, AttributeError):
             pass  # not in main thread / not available
 
     def _setup(self) -> None:
         with self.lock:
             cols, rows = shutil.get_terminal_size((80, 24))
+            self._cols = cols
             self._rows = rows
             # Reserve line 1, let lines 2..rows scroll; then go to the bottom.
             self.out.write(f"\x1b[2;{rows}r\x1b[{rows};1H")
             self.out.flush()
         self.render()
 
-    def set(self, **fields: str) -> None:
-        for k, v in fields.items():
-            if v is None:
-                self.fields.pop(k, None)
-            else:
-                self.fields[k] = v
-        self.render()
+    def set(self, **fields: str | None) -> None:
+        with self.lock:
+            changed = False
+            for key, value in fields.items():
+                if self.fields.get(key) == value:
+                    continue
+                changed = True
+                if value is None:
+                    self.fields.pop(key, None)
+                else:
+                    self.fields[key] = value
+            if changed:
+                self.render()
 
     def text(self) -> str:
         parts = [self.fields[k] for k in self.order if self.fields.get(k)]
@@ -145,7 +173,7 @@ class StatusLine:
         if not self.enabled:
             return
         with self.lock:
-            cols = shutil.get_terminal_size((80, 24)).columns
+            cols = self._cols
             line = (" " + self.text())[: max(10, cols - 1)]
             # save cursor, jump to line 1, inverted bar, restore cursor
             self.out.write(f"\x1b7\x1b[1;1H\x1b[2K\x1b[7m{line.ljust(cols - 1)}\x1b[0m\x1b8")
@@ -158,6 +186,8 @@ class StatusLine:
             self.out.write("\x1b7\x1b[1;1H\x1b[2K\x1b8\x1b[r")
             self.out.flush()
         self.enabled = False
+        if self._previous is not None:
+            signal.signal(signal.SIGWINCH, self._previous)
 
 
 def context_text(used: int, limit: int) -> str:

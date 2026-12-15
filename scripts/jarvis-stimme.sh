@@ -134,8 +134,8 @@ fi
 
 # ----- 5) Los geht's ---------------------------------------------------------
 echo
-printf '%sTipp:%s Beim allerersten Start lädt Whisper (die "Ohren", ca. 1,5 GB) einmal herunter.\n' "$B" "$N"
-printf '      macOS fragt evtl. nach dem Mikrofon – bitte "Erlauben" klicken.\n'
+printf '%sTipp:%s Beim ersten Start mit Mikrofon lädt Jarvis die Spracherkennung (ca. 1,5 GB).\n' "$B" "$N"
+printf '      Ohne Mikrofon? Wähle im Startmenü „Nur tippen“ oder starte mit --tippen.\n'
 cd "$APP_DIR" || exit 1
 if [ -e /dev/tty ] && [ ! -t 0 ]; then
   exec "$PY" -m jarvis_stimme ${ARGS[@]+"${ARGS[@]}"} < /dev/tty
