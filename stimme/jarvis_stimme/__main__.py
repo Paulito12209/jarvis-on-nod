@@ -38,11 +38,13 @@ def setup(cfg: dict) -> dict:
     print("\nEinrichtung  ·  1 von 2  ·  Wähle den Namen für deine Gespräche.\n")
     name = choose_name(cfg.get("name"))
     print("\n2 von 2  ·  Wann möchtest du eine Antwort?")
-    print("In beiden Fällen hört das Mikrofon zu. Im Gespräch kannst du es pausieren.")
+    print("In allen Modi hört das Mikrofon zu. Im Gespräch kannst du es pausieren.")
     print("Mit Name kannst du nach einer Antwort auch ohne Namen nachfragen.")
-    modes = [f"Mit „{name}“ ansprechen  (empfohlen)", "Auf alles, was ich sage"]
-    i = choose(f"Wann soll {name} antworten?", modes, 0 if cfg.get("zuhoeren", "name") == "name" else 1)
-    cfg.update(name=name, zuhoeren="name" if i == 0 else "immer")
+    modes = ["Mit Namen ansprechen", "Auf alles antworten", "Kontext – direkte Fragen und Rückfragen"]
+    keys = ["name", "immer", "kontext"]
+    current = cfg.get("zuhoeren", "name")
+    i = choose("Wann soll dein Assistent antworten?", modes, keys.index(current) if current in keys else 0)
+    cfg.update(name=name, zuhoeren=keys[i])
     save_config(cfg)
     print(f"  ✔ Gespeichert in {CONFIG}\n")
     return cfg
@@ -68,17 +70,21 @@ def parse_args(argv=None):
     p.add_argument("--port", type=int, default=8765, help="Port für das Fenster (Standard 8765)")
     p.add_argument("--kein-browser", action="store_true", help="Fenster nicht automatisch öffnen")
     p.add_argument("--einfach", action="store_true", help="Klassisches Terminal ohne Klickmenü")
-    p.add_argument("--tippen", action="store_true", help="Tippen statt Sprechen (Antwort kommt trotzdem als Stimme)")
+    p.add_argument("--tippen", action="store_true", help="Nur tippen, ohne Mikrofon")
     p.add_argument("--test", action="store_true", help="Alles einmal durchmessen und Zeiten anzeigen")
     p.add_argument("--geraete", action="store_true", help="Mikrofone und Lautsprecher auflisten")
     p.add_argument("--mikro", help="Mikrofon (Nummer oder Name aus --geraete)")
+    voice = p.add_mutually_exclusive_group()
+    voice.add_argument("--stumm", dest="stumm", action="store_true", help="Antworten nur als Text (Terminalstandard)")
+    voice.add_argument("--mit-ton", dest="stumm", action="store_false", help="Antworten ab dem Start vorlesen")
+    p.set_defaults(stumm=None)
     p.add_argument("--lautsprecher", help="Lautsprecher (Nummer oder Name aus --geraete)")
     p.add_argument("--ollama", default="http://localhost:11434", help="Adresse von Ollama")
     p.add_argument("--kontext", type=int, default=8192, help="Kontextlänge für das Modell (klein = schneller)")
     p.add_argument("--name", help="Name des Assistenten (Standard: aus der Einrichtung, sonst Jarvis)")
     p.add_argument("--einrichten", action="store_true", help="Name und Zuhör-Art neu festlegen")
-    p.add_argument("--zuhoeren", choices=["name", "immer"],
-                   help="'name' = nur reagieren, wenn der Name fällt (danach Gesprächsfenster); 'immer' = auf alles")
+    p.add_argument("--zuhoeren", choices=["name", "immer", "kontext"],
+                   help="'kontext' = direkte Fragen und Rückfragen, 'name' = nur reagieren, wenn der Name fällt (danach Gesprächsfenster); 'immer' = auf alles")
     p.add_argument("--fenster", type=float, default=30.0,
                    help="Sekunden nach einer Antwort, in denen du den Namen nicht sagen musst (Standard 30)")
     p.add_argument("--entscheider", help="Kleines Modell, das entscheidet ob du mich meinst (Standard: automatisch, 'aus' = keins)")
@@ -152,6 +158,29 @@ def start_classic(conv, a, tts, vad_name, num_ctx):
     return status
 
 
+def open_player(player_cls, rate, requested, saved):
+    if requested is not None:
+        return player_cls(rate, device=_device(requested))
+    if saved:
+        from sounddevice import PortAudioError
+
+        try:
+            device = next(i for i, name in player_cls.outputs() if name == saved)
+            return player_cls(rate, device=device)
+        except (StopIteration, PortAudioError, ValueError, OSError):
+            print(f"Ausgabe „{saved}“ nicht verfügbar. Verwende den Systemstandard.")
+    return player_cls(rate, device=None)
+
+
+def remember_output(name):
+    cfg = load_config()
+    if name is None:
+        cfg.pop("lautsprecher", None)
+    else:
+        cfg["lautsprecher"] = name
+    save_config(cfg)
+
+
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     a = parse_args(argv)
@@ -164,16 +193,27 @@ def main(argv=None) -> int:
 
     cfg = load_config()
     interactive = (not (a.gui or a.test or a.einfach) and sys.stdin.isatty()
-                   and sys.stdout.isatty() and os.environ.get("TERM", "") not in ("", "dumb"))
+                   and sys.stdout.isatty() and (os.name == "nt" or os.environ.get("TERM", "") not in ("", "dumb")))
     try:
         if (a.einrichten or not cfg) and not a.test and sys.stdin.isatty():
             cfg = setup(cfg)
         # Keep scripted calls with explicit options free of extra prompts.
+        if interactive and (a.einrichten or cfg.get("tastatur") not in ("macOS", "Windows")):
+            from .terminal import choose
+
+            profiles = ["macOS", "Windows"]
+            default = cfg.get("tastatur", "macOS" if sys.platform == "darwin" else "Windows")
+            index = choose("Auf welchem System nutzt du Jarvis?", profiles, int(default == "Windows"))
+            cfg["tastatur"] = profiles[index]
+            save_config(cfg)
         if interactive and not argv:
             from .terminal import choose
 
             while True:
-                print(f"\n{cfg.get('name', 'Jarvis')}  ·  Die Antworten hörst du in beiden Modi.")
+                mac = cfg.get("tastatur") == "macOS"
+                sound, mic = ("Ctrl+O", "Ctrl+P") if mac else ("F6", "F2")
+                print(f"\n{cfg.get('name', 'Jarvis')}  ·  Antworten erscheinen zuerst nur im Chat.")
+                print(f"  {sound} schaltet die Stimme ein und aus. {mic} pausiert das Mikrofon im Sprachmodus.")
                 mode = choose("Wie möchtest du starten?", [
                     "Sprechen und tippen",
                     "Nur tippen – ohne Mikrofon",
@@ -279,7 +319,8 @@ def main(argv=None) -> int:
         vision = pick_vision_model(llm, installed, model)
     thinker = None if a.nicht_proaktiv else Thinker(llm, model, name)
 
-    player = Player(tts.sample_rate, device=_device(a.lautsprecher))
+    player = open_player(Player, tts.sample_rate, a.lautsprecher, cfg.get("lautsprecher"))
+    player.set_muted(interactive if a.stumm is None else a.stumm)
     settings = Settings(model=model, pause=a.pause, barge_in=not a.ohne_unterbrechen,
                         barge_in_threshold=a.empfindlichkeit, name=name, listen_mode=listen_mode,
                         window=a.fenster, tools=not a.ohne_websuche, proactive=not a.nicht_proaktiv,
@@ -291,7 +332,8 @@ def main(argv=None) -> int:
     if interactive:
         from .chat_ui import ChatUI
 
-        ui = ChatUI(conv, typing=a.tippen, status=not a.ohne_statuszeile)
+        ui = ChatUI(conv, typing=a.tippen, status=not a.ohne_statuszeile,
+                    save_output=remember_output, mac=cfg.get("tastatur") == "macOS")
     else:
         status = start_classic(conv, a, tts, vad_name, llm.num_ctx)
 
@@ -327,6 +369,7 @@ def main(argv=None) -> int:
                 import numpy as np
 
                 n = 0
+                echo_hint_until = 0.0
                 while not conv.finished.is_set():
                     try:
                         chunk = mic.chunks.get(timeout=0.2)
@@ -335,6 +378,11 @@ def main(argv=None) -> int:
                         continue
                     if not conv.listening and not gui_on:
                         continue
+                    filtered = player.echo.filter(chunk)
+                    if filtered is not chunk and ui and time.monotonic() >= echo_hint_until:
+                        conv.emit("echo")
+                        echo_hint_until = time.monotonic() + 1.0
+                    chunk = filtered
                     conv.on_mic_chunk(chunk, vad(chunk))
                     n += 1
                     if gui_on and n % 3 == 0:

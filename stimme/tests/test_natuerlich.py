@@ -228,3 +228,59 @@ def test_pick_small_model():
     assert pick_small_model(["qwen3.8:27b-mlx", "qwen3.5:2b", "gemma4:12b"]) == "qwen3.5:2b"
     assert pick_small_model(["foo:3b", "gemma4:12b"]) == "foo:3b"
     assert pick_small_model(["gemma4:12b"]) is None
+
+
+def test_context_without_name_and_delayed_answers():
+    a = Attention("Jarvis", "kontext")
+    question = [{"role": "assistant", "content": "Soll ich das vorbereiten?"}]
+    assert a.decide("Wie wird das Wetter?", now=20).answer == "ja"
+    assert a.decide("Ja, bitte.", now=20).answer == "nein"
+    a.open_window(now=100)
+    assert a.decide("Ja, bitte.", now=171, history=question).answer == "ja"
+    assert a.decide("Ich bin gleich da.", now=171, history=question).answer == "nein"
+    assert a.decide("Ja, bitte.", now=300, history=question).answer == "nein"
+    assert a.decide("Jarvis, sei still.", now=301).answer == "still"
+    assert a.decide("Wie spät ist es?", now=302).answer == "nein"
+    assert a.decide("Jarvis?", now=303).answer == "ja"
+
+
+def test_context_side_conversation_and_topic():
+    a = Attention("Jarvis", "kontext")
+    history = [{"role": "assistant", "content": "In Berlin wird es regnen."}]
+    a.open_window(now=100)
+    assert a.decide("Und morgen?", now=110, history=history).answer == "ja"
+    assert a.decide("In Berlin auch am Sonntag?", now=145, history=history).answer == "ja"
+    assert a.decide("Paul, wie spät ist es?", now=146, history=history).answer == "nein"
+    assert not a.in_window(147)
+    assert a.decide("In Berlin auch am Sonntag?", now=148, history=history).answer == "nein"
+
+
+def test_context_before_generation():
+    llm = ScriptLLM([["Vier."]])
+    c, tts, player, out = conv_with(llm, text="Lisa, was ist das?", listen_mode="kontext")
+    c.attention.open_window()
+    run(c)
+    assert not llm.calls and not c.history and not tts.spoken
+    assert any("jemand anderem" in line and "Lisa" not in line for line in out)
+    c.stt.text = "Was ist zwei plus zwei?"
+    run(c)
+    assert len(llm.calls) == 1 and tts.spoken
+
+
+def test_spoken_instructions_and_direct_address():
+    a = Attention("Jarvis", "kontext")
+    report = ("Jarvis läuft jetzt mit Echo-Schutz und den neuen Hinweisen. "
+              "Für den Test sagt Jarvis, erzähl mir eine kurze Geschichte.")
+    assert a.decide(report).answer == "nein"
+    assert a.decide("Okay Jarvis, ich spreche jetzt mit dir.").answer == "ja"
+    assert not a.quiet
+    assert a.decide("Was ist 30 minus 15?").answer == "ja"
+    assert a.decide("Warum soll ich deinen Namen sagen?").answer == "ja"
+    assert a.decide("Jarvis, ich rede gerade mit dir.").answer == "ja"
+    assert a.decide("Jarvis, wie schreibe ich einen Brief?").answer == "ja"
+    assert a.decide("Jarvis, ich telefoniere.").answer == "still"
+    assert a.decide("Was ist 30 minus 15?").answer == "nein"
+    assert a.decide("Okay Jarvis, ich spreche jetzt mit dir.").answer == "ja"
+    assert not a.quiet
+    assert a.decide("Jarvis, sei still.").answer == "still"
+    assert a.decide(report).answer == "nein" and a.quiet

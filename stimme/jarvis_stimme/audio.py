@@ -22,26 +22,124 @@ def resample(audio: np.ndarray, src_rate: int, dst_rate: int) -> np.ndarray:
     return np.interp(x_new, x_old, audio).astype(audio.dtype)
 
 
+class EchoGuard:
+    """Match mic frames against recent rendered audio, including Bluetooth delay."""
+
+    def __init__(self, rate):
+        self.rate = rate
+        self.limit = int(rate * 0.8)
+        self.frames = deque()
+        self.samples = 0
+        self.matches = deque(maxlen=6)
+        self.lock = threading.Lock()
+        self.last = float("-inf")
+
+    def record(self, output, audible):
+        # The audio callback only copies a block. Analysis runs on the mic thread.
+        now = time.monotonic()
+        if not audible and now - self.last > 0.8:
+            return
+        with self.lock:
+            if now - self.last > 0.8:
+                self.frames.clear()
+                self.samples = 0
+            if audible:
+                self.last = now
+            self.frames.append(output.copy())
+            self.samples += len(output)
+            while self.samples - len(self.frames[0]) >= self.limit:
+                self.samples -= len(self.frames.popleft())
+
+    def filter(self, chunk):
+        if time.monotonic() - self.last > 0.8:
+            self.matches.clear()
+            return chunk
+        self.matches.append(self._matches(chunk))
+        if sum(self.matches) >= 3 and self.matches[-1]:
+            return np.zeros_like(chunk)
+        return chunk
+
+    def _matches(self, chunk):
+        if time.monotonic() - self.last > 0.8:
+            return False
+        with self.lock:
+            frames = tuple(self.frames)
+        if not frames:
+            return False
+        ref = resample(np.concatenate(frames), self.rate, SAMPLE_RATE)
+        n = len(chunk)
+        if len(ref) < n:
+            return False
+        mic = np.diff(chunk.astype(np.float32))
+        ref = np.diff(ref)
+        n = len(mic)
+        power = float(mic @ mic)
+        if power < n * 16:
+            return False
+
+        # Normalized cross-correlation over every possible delay in the buffer.
+        # The valid region is unaffected by circular wraparound.
+        size = 1 << (len(ref) - 1).bit_length()
+        cross = np.fft.irfft(np.fft.rfft(ref, size) * np.fft.rfft(mic, size).conj(), size)
+        sums = np.cumsum(np.r_[0., ref * ref], dtype=np.float64)
+        energies = sums[n:] - sums[:-n]
+        scores = np.abs(cross[:len(energies)]) / np.sqrt(power * np.maximum(energies, 1e-6))
+        lag = int(scores.argmax())
+        return scores[lag] >= 0.72
+
+
 class Player:
     """Plays queued audio chunks back to back. stop() silences it at once (for barge-in)."""
 
     def __init__(self, sample_rate: int, device=None):
-        import sounddevice as sd
-
         self.sample_rate = sample_rate
+        self.echo = EchoGuard(sample_rate)
         self._segments: deque[list] = deque()  # [audio, pos, on_start]
         self._lock = threading.Lock()
         self.last_sound = 0.0
-        self._stream = sd.OutputStream(
-            samplerate=sample_rate, channels=1, dtype="float32",
-            callback=self._callback, device=device, latency="low", blocksize=0,
-        )
-        self._stream.start()
+        self.muted = False
+        self._stream = None
+        self.switch_output(device)
 
-    def _callback(self, outdata, frames, _time, _status):
+    @staticmethod
+    def outputs():
+        import sounddevice as sd
+
+        return [(i, dev["name"]) for i, dev in enumerate(sd.query_devices())
+                if dev["max_output_channels"] > 0]
+
+    def switch_output(self, device):
+        """Start the replacement before retiring the old stream. Only one drains the queue."""
+        import sounddevice as sd
+
+        def callback(outdata, frames, _time, _status):
+            self._callback(stream, outdata, frames)
+
+        stream = sd.OutputStream(
+            samplerate=self.sample_rate, channels=1, dtype="float32",
+            callback=callback, device=device, latency="low", blocksize=0,
+        )
+        try:
+            name = sd.query_devices(stream.device, "output")["name"]
+            stream.start()
+        except Exception:
+            stream.close()
+            raise
+        with self._lock:
+            old, self._stream = self._stream, stream
+            self.device = stream.device
+            self.output_name = name
+            self.system_default = device is None
+        if old is not None:
+            old.close()
+
+    def _callback(self, stream, outdata, frames):
         out = outdata[:, 0]
         filled = 0
         with self._lock:
+            if stream is not self._stream:
+                out.fill(0)
+                return
             while filled < frames and self._segments:
                 seg = self._segments[0]
                 audio, pos, on_start = seg
@@ -59,6 +157,7 @@ class Player:
                     self._segments.popleft()
         if filled < frames:
             out[filled:] = 0.0
+        self.echo.record(out, filled > 0)
         if filled:
             self.last_sound = time.monotonic()
 
@@ -66,7 +165,14 @@ class Player:
         if len(audio) == 0:
             return
         with self._lock:
-            self._segments.append([audio.astype(np.float32), 0, on_start])
+            if not self.muted:
+                self._segments.append([audio.astype(np.float32), 0, on_start])
+
+    def set_muted(self, muted: bool):
+        with self._lock:
+            self.muted = muted
+            if muted:
+                self._segments.clear()
 
     def stop(self) -> None:
         with self._lock:
