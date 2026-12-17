@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import threading
 import time
@@ -34,10 +35,12 @@ def setup(cfg: dict) -> dict:
     """First start: ask for the assistant's name and how it should listen."""
     from .terminal import choose, choose_name
 
-    print("\n✨ Kurze Einrichtung (nur einmal, ändern mit --einrichten)\n")
+    print("\nEinrichtung  ·  1 von 2  ·  Wähle den Namen für deine Gespräche.\n")
     name = choose_name(cfg.get("name"))
-    print()
-    modes = [f"Nur wenn ich „{name}“ sage  (empfohlen)", "Auf alles, was ich sage"]
+    print("\n2 von 2  ·  Wann möchtest du eine Antwort?")
+    print("In beiden Fällen hört das Mikrofon zu. Im Gespräch kannst du es pausieren.")
+    print("Mit Name kannst du nach einer Antwort auch ohne Namen nachfragen.")
+    modes = [f"Mit „{name}“ ansprechen  (empfohlen)", "Auf alles, was ich sage"]
     i = choose(f"Wann soll {name} antworten?", modes, 0 if cfg.get("zuhoeren", "name") == "name" else 1)
     cfg.update(name=name, zuhoeren="name" if i == 0 else "immer")
     save_config(cfg)
@@ -64,6 +67,7 @@ def parse_args(argv=None):
                    help="Mit Fenster starten (Mikro-Knopf, Live-Text, Bilder reinziehen)")
     p.add_argument("--port", type=int, default=8765, help="Port für das Fenster (Standard 8765)")
     p.add_argument("--kein-browser", action="store_true", help="Fenster nicht automatisch öffnen")
+    p.add_argument("--einfach", action="store_true", help="Klassisches Terminal ohne Klickmenü")
     p.add_argument("--tippen", action="store_true", help="Tippen statt Sprechen (Antwort kommt trotzdem als Stimme)")
     p.add_argument("--test", action="store_true", help="Alles einmal durchmessen und Zeiten anzeigen")
     p.add_argument("--geraete", action="store_true", help="Mikrofone und Lautsprecher auflisten")
@@ -103,7 +107,53 @@ def done(t0: float, extra: str = ""):
     print(f"fertig ({time.monotonic() - t0:.1f} s){' – ' + extra if extra else ''}", flush=True)
 
 
+def start_classic(conv, a, tts, vad_name, num_ctx):
+    """Plain terminal output for redirected streams and the browser companion."""
+    settings = conv.s
+    name, model, vision = settings.name, settings.model, settings.vision_model
+    router, fillers = conv.router, conv.fillers
+    print(f"\n✅ Bereit!  Modell: {model} · Stimme: {tts.name} · Erkennung: {vad_name}")
+    print(f"   Entscheider: {router.model if router else '–'} · Bilder: {vision or '– (kein Bild-Modell)'}"
+          f" · Websuche: {'an' if settings.tools else 'aus'} · Brücken: {fillers.count() if fillers else 0}")
+    if settings.listen_mode == "name":
+        print(f"   👂 Ich reagiere, wenn du „{name}“ sagst. Danach {a.fenster:.0f} s ohne Namen.")
+        print(f"      „{name}, sei mal still“ = Ruhe, bis du mich wieder beim Namen rufst.")
+    print("   ⌨️  Du kannst auch einfach tippen und Enter drücken. Bilder: Datei ins Fenster ziehen + Enter.")
+    print(f"   Sag „Tschüss {name}“ oder drück Ctrl+C zum Beenden.")
+    if settings.barge_in and not a.tippen:
+        print(f"   Du kannst {name} jederzeit unterbrechen, indem du einfach redest.")
+    print()
+
+    # Status line at the top of the terminal: model, context tokens, microphone, speed.
+    from .terminal import StatusLine, context_text
+
+    status = StatusLine()
+    if a.ohne_statuszeile:
+        status.enabled = False
+    status.fields.update(name=f"🤖 {name}", modell=f"🧠 {model}",
+                         kontext=context_text(0, num_ctx),
+                         mikro="⌨️ nur Tippen" if a.tippen else "🎙️ Mikro an")
+    states = {"bereit": "", "hoert": "👂 hört zu", "denkt": "💭 denkt", "spricht": "🔊 spricht"}
+
+    def on_status(ev: dict) -> None:
+        t = ev.get("typ")
+        if t == "kontext":
+            status.set(kontext=context_text(ev["benutzt"], ev["limit"] or num_ctx))
+        elif t == "status":
+            status.set(zustand=states.get(ev["status"], ""))
+        elif t == "zeit":
+            status.set(zeit=f"⚡ {str(ev['sekunden']).replace('.', ',')} s")
+        elif t == "mikro":
+            status.set(mikro="🎙️ Mikro an" if ev["an"] else "🔇 Mikro aus")
+
+    conv.on_event = on_status
+    status.start()
+
+    return status
+
+
 def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
     a = parse_args(argv)
 
     if a.geraete:
@@ -113,17 +163,39 @@ def main(argv=None) -> int:
         return 0
 
     cfg = load_config()
-    if (a.einrichten or not cfg) and not a.test and sys.stdin.isatty():
-        try:
+    interactive = (not (a.gui or a.test or a.einfach) and sys.stdin.isatty()
+                   and sys.stdout.isatty() and os.environ.get("TERM", "") not in ("", "dumb"))
+    try:
+        if (a.einrichten or not cfg) and not a.test and sys.stdin.isatty():
             cfg = setup(cfg)
-        except (EOFError, KeyboardInterrupt):
-            pass
+        # Keep scripted calls with explicit options free of extra prompts.
+        if interactive and not argv:
+            from .terminal import choose
+
+            while True:
+                print(f"\n{cfg.get('name', 'Jarvis')}  ·  Die Antworten hörst du in beiden Modi.")
+                mode = choose("Wie möchtest du starten?", [
+                    "Sprechen und tippen",
+                    "Nur tippen – ohne Mikrofon",
+                    "Name und Zuhören ändern",
+                    "Beenden",
+                ])
+                if mode == 3:
+                    return 0
+                if mode == 2:
+                    cfg = setup(cfg)
+                    continue
+                a.tippen = mode == 1
+                break
+    except (EOFError, KeyboardInterrupt):
+        print("\nStart abgebrochen.")
+        return 0
     name = a.name or cfg.get("name") or "Jarvis"
     listen_mode = a.zuhoeren or cfg.get("zuhoeren") or "name"
     if a.tippen:
         listen_mode = "immer"
 
-    print(f"\n🤖 {name} – alles läuft lokal auf deinem Computer\n")
+    print(f"\n🤖 {name} – die Stimme läuft auf deinem Computer\n")
 
     # 1) Brain (Ollama) – start loading first, it takes longest.
     llm = OllamaChat(a.ollama, num_ctx=a.kontext)
@@ -160,15 +232,18 @@ def main(argv=None) -> int:
     done(t0)
 
     # 3) Ears (Whisper + VAD)
-    from . import stt as stt_mod
-    from .vad import make_vad
+    stt = vad = None
+    vad_name = "aus"
+    if not a.tippen or a.test:
+        from . import stt as stt_mod
+        from .vad import make_vad
 
-    stt_mod.PROMPT = f"Hallo {name}. Das ist ein Gespräch auf Deutsch."
-    t0 = step("Ohren laden (Whisper, beim ersten Mal wird es heruntergeladen)")
-    stt = stt_mod.make_stt(a.whisper)
-    stt_mod.warmup(stt)
-    done(t0, stt.name)
-    vad, vad_name = make_vad()
+        stt_mod.PROMPT = f"Hallo {name}. Das ist ein Gespräch auf Deutsch."
+        t0 = step("Ohren laden (Whisper, beim ersten Mal wird es heruntergeladen)")
+        stt = stt_mod.make_stt(a.whisper)
+        stt_mod.warmup(stt)
+        done(t0, stt.name)
+        vad, vad_name = make_vad()
 
     t0 = step(f"Gehirn laden ({model})")
     warm_thread.join()
@@ -208,46 +283,17 @@ def main(argv=None) -> int:
     settings = Settings(model=model, pause=a.pause, barge_in=not a.ohne_unterbrechen,
                         barge_in_threshold=a.empfindlichkeit, name=name, listen_mode=listen_mode,
                         window=a.fenster, tools=not a.ohne_websuche, proactive=not a.nicht_proaktiv,
-                        vision_model=vision)
+                        vision_model=vision, show_times=not interactive)
     conv = Conversation(settings, stt, llm, tts, player, out=lambda *x, **k: print(*x, **k, flush=True),
                         fillers=fillers, router=router, thinker=thinker)
 
-    print(f"\n✅ Bereit!  Modell: {model} · Stimme: {tts.name} · Erkennung: {vad_name}")
-    print(f"   Entscheider: {router.model if router else '–'} · Bilder: {vision or '– (kein Bild-Modell)'}"
-          f" · Websuche: {'an' if settings.tools else 'aus'} · Brücken: {fillers.count() if fillers else 0}")
-    if listen_mode == "name":
-        print(f"   👂 Ich reagiere, wenn du „{name}“ sagst. Danach {a.fenster:.0f} s ohne Namen.")
-        print(f"      „{name}, sei mal still“ = Ruhe, bis du mich wieder beim Namen rufst.")
-    print("   ⌨️  Du kannst auch einfach tippen und Enter drücken. Bilder: Datei ins Fenster ziehen + Enter.")
-    print(f"   Sag „Tschüss {name}“ oder drück Ctrl+C zum Beenden.")
-    if settings.barge_in:
-        print(f"   Du kannst {name} jederzeit unterbrechen, indem du einfach redest.")
-    print()
+    ui = status = None
+    if interactive:
+        from .chat_ui import ChatUI
 
-    # Status line at the top of the terminal: model, context tokens, microphone, speed.
-    from .terminal import StatusLine, context_text
-
-    status = StatusLine()
-    if a.ohne_statuszeile:
-        status.enabled = False
-    status.fields.update(name=f"🤖 {name}", modell=f"🧠 {model}",
-                         kontext=context_text(0, llm.num_ctx),
-                         mikro="⌨️ nur Tippen" if a.tippen else "🎙️ Mikro an")
-    states = {"bereit": "", "hoert": "👂 hört zu", "denkt": "💭 denkt", "spricht": "🔊 spricht"}
-
-    def on_status(ev: dict) -> None:
-        t = ev.get("typ")
-        if t == "kontext":
-            status.set(kontext=context_text(ev["benutzt"], ev["limit"] or llm.num_ctx))
-        elif t == "status":
-            status.set(zustand=states.get(ev["status"], ""))
-        elif t == "zeit":
-            status.set(zeit=f"⚡ {str(ev['sekunden']).replace('.', ',')} s")
-        elif t == "mikro":
-            status.set(mikro="🎙️ Mikro an" if ev["an"] else "🔇 Mikro aus")
-
-    conv.on_event = on_status
-    status.start()
+        ui = ChatUI(conv, typing=a.tippen, status=not a.ohne_statuszeile)
+    else:
+        status = start_classic(conv, a, tts, vad_name, llm.num_ctx)
 
     if a.gui:
         from .gui import serve
@@ -263,9 +309,19 @@ def main(argv=None) -> int:
     mic = None
     try:
         if not a.tippen:
-            mic = Microphone(device=_device(a.mikro))
-            mic.start()
-            print("🎤 Ich höre zu – sprich einfach los (oder tippe).")
+            try:
+                mic = Microphone(device=_device(a.mikro))
+                mic.start()
+            except Exception as exc:
+                if not ui:
+                    raise
+                ui.typing = True
+                conv.listening = False
+                ui.write("Das Mikrofon ist nicht verfügbar. Du kannst direkt tippen. "
+                         "Prüfe vor dem nächsten Start, ob das Terminal auf dein Mikrofon zugreifen darf.")
+                ui.write(f"Details: {exc}")
+            if not ui:
+                print("🎤 Ich höre zu – sprich einfach los (oder tippe).")
 
             def listen():
                 import numpy as np
@@ -277,6 +333,8 @@ def main(argv=None) -> int:
                     except Exception:
                         conv.tick()
                         continue
+                    if not conv.listening and not gui_on:
+                        continue
                     conv.on_mic_chunk(chunk, vad(chunk))
                     n += 1
                     if gui_on and n % 3 == 0:
@@ -284,7 +342,8 @@ def main(argv=None) -> int:
                         level = min(1.0, rms * 12) if conv.listening else 0.0
                         conv.emit("pegel", wert=round(level, 3))
 
-            threading.Thread(target=listen, daemon=True).start()
+            if conv.listening:
+                threading.Thread(target=listen, daemon=True).start()
         # Keyboard works at the same time as the microphone.
         keyboard_done = threading.Event()
 
@@ -300,16 +359,21 @@ def main(argv=None) -> int:
                 pass
             keyboard_done.set()
 
-        threading.Thread(target=keyboard, daemon=True).start()
-        while not conv.finished.is_set():
-            if a.tippen and keyboard_done.is_set():
-                break
-            conv.finished.wait(0.3)
+        if ui:
+            ui.run()
+        else:
+            threading.Thread(target=keyboard, daemon=True).start()
+            while not conv.finished.is_set():
+                if a.tippen and keyboard_done.is_set():
+                    break
+                conv.finished.wait(0.3)
     except KeyboardInterrupt:
         pass
     finally:
+        conv.finished.set()
         conv.interrupt()
-        status.stop()
+        if status:
+            status.stop()
         if mic is not None:
             mic.close()
         player.close()

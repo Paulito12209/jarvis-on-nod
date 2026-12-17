@@ -9,6 +9,7 @@ description = "Schneller, komplett lokaler Sprachassistent auf Deutsch (Whisper 
 requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.26",
+    "prompt-toolkit>=3.0.43,<4",
     "sounddevice>=0.4.6",
     "pysilero-vad>=3.0",
     "piper-tts>=1.3",

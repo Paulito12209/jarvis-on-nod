@@ -55,3 +55,26 @@ def test_context_text_and_statusline():
     assert "\x1b[1;1H" in out and "1.234 / 8.192" in out
     s.stop()
     assert buf.getvalue().endswith("\x1b[r")
+
+
+def test_status_skips_duplicates_and_clears_fields():
+    buf = io.StringIO()
+    status = StatusLine(buf)
+    status.enabled = True
+    status.set(name="Jarvis", zustand="denkt")
+    first = buf.getvalue()
+    status.set(zustand="denkt")
+    assert buf.getvalue() == first
+    status.set(zustand=None)
+    assert status.text() == "Jarvis" and buf.getvalue() != first
+
+
+def test_narrow_menu_retries_invalid_choice(monkeypatch):
+    from jarvis_stimme.terminal import choose
+
+    monkeypatch.setenv("COLUMNS", "20")
+    answers = iter(["9", "2"])
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    buf = io.StringIO()
+    assert choose("Start", ["Sprechen und tippen", "Nur tippen"], out=buf) == 1
+    assert "Zahl von 1 bis 2" in buf.getvalue()

@@ -21,11 +21,31 @@ Oder, wenn du das Repo schon hast, im Repo-Ordner:
 ./scripts/jarvis-stimme.sh
 ```
 
-Das Skript macht alles allein: Es prüft Ollama, installiert die Programme (nur beim ersten Mal, in `~/.jarvis-stimme`), sucht die deutsche Stimme „Thorsten“ (und lädt sie sonst herunter) und startet. Dann einfach **losreden**. 🗣️
+Das Skript macht alles allein: Es prüft Ollama, installiert die Programme (nur beim ersten Mal, in `~/.jarvis-stimme`), sucht die deutsche Stimme „Thorsten“ (und lädt sie sonst herunter) und startet.
 
-> 💡 Beim allerersten Start lädt Whisper (die „Ohren“, ca. 1,5 GB) einmal herunter. macOS fragt nach dem **Mikrofon** – bitte „Erlauben“ klicken.
+## Dein erstes Gespräch
 
-**Beenden:** Sag „Tschüss Jarvis“ oder drück `Ctrl + C`.
+1. **Namen wählen.** Drücke die Pfeiltasten ↑ und ↓ und bestätige mit Enter. Eine Zahl wählt sofort. Wenn du unsicher bist, lass „Jarvis“ stehen.
+2. **Zuhören einstellen.** Wähle „Mit Jarvis ansprechen“, wenn der Assistent auf seinen Namen warten soll. Das Mikrofon hört in beiden Sprachmodi zu.
+3. **Starten.** Wähle „Sprechen und tippen“ oder „Nur tippen“. Im Tippmodus bleibt das Mikrofon aus und die Spracherkennung wird nicht geladen. Antworten hörst du in beiden Fällen.
+4. **Ausprobieren.** Sag „Jarvis, was kann ich mit Reis und Tomaten kochen?“ oder tippe die Frage und drücke Enter. Über **Menü & Hilfe → Beispielfrage** kannst du bei leerem Eingabefeld eine Frage einsetzen und vor dem Senden ändern.
+
+Beim ersten Start mit Mikrofon lädt Jarvis die Spracherkennung Whisper (ca. 1,5 GB). Erlaube dem Terminal den Zugriff auf das Mikrofon, wenn macOS danach fragt. Bei aktivierter Websuche können Suchanfragen ins Internet gehen.
+
+Klicke unten auf einen Knopf oder wechsle mit **Tab** zwischen den Knöpfen und bestätige mit **Enter**. In manchen Terminals funktionieren nur die Tasten.
+
+| Was möchtest du tun? | Taste | Was passiert? |
+|---|---|---|
+| Frage senden | Enter im Eingabefeld | Eine laufende Antwort wird abgebrochen. |
+| Hilfe anzeigen | Esc | Du bekommst Beispiele und Tipps für Bilder und Sprache. |
+| Mikro pausieren oder wieder nutzen | F2 | Jarvis ignoriert Sprache während der Pause. Das Mikrofon bleibt geöffnet. |
+| Antwort stoppen | F3 | Deine angefangene Frage bleibt erhalten. |
+| Beenden | F4 | Bestätige mit F4 oder gehe mit Esc zurück. |
+| Ältere Antworten lesen | Bild ↑ / ↓ | Ende springt zurück zur neuesten Nachricht. |
+
+Auf dem Mac brauchst du für F2 bis F4 eventuell zusätzlich **fn**. Mit **Strg + C** beendest du sofort. Der sichtbare Verlauf umfasst die letzten 32.000 Zeichen und verschwindet beim Schließen.
+
+Beim nächsten Start ohne Zusatzoptionen kannst du **Name und Zuhören ändern** wählen. Mit `--tippen` startest du direkt im Tippmodus. Mit `--einfach` nutzt du die klassische Ausgabe ohne Klickmenü.
 
 ---
 
@@ -88,10 +108,10 @@ Das Fenster läuft in deinem Browser, aber nur auf deinem Computer (`http://127.
 Oben im Terminal steht immer eine Zeile, die sich live aktualisiert:
 
 ```
- 🤖 Jarvis · 🧠 gemma4:12b · Kontext ██░░░░░░░░ 1.734 / 8.192 Tokens (21 %) · 🎙️ Mikro an · ⚡ 0,9 s · 💭 denkt
+ Jarvis  ·  Mikro an  ·  Denkt nach  ·  Gesprächsspeicher 21%  ·  0,9 s
 ```
 
-**Kontext** zeigt, wie viel vom „Notizblock“ des Modells schon belegt ist. Wenn der Balken voll wird, vergisst Jarvis den Anfang des Gesprächs. Mehr Platz gibt es mit `--kontext 16384`, das ist aber etwas langsamer. Ausschalten mit `--ohne-statuszeile`.
+**Gesprächsspeicher** (in der klassischen Ansicht „Kontext“) zeigt, wie viel vom „Notizblock“ des Modells schon belegt ist. Wenn der Balken voll wird, vergisst Jarvis den Anfang des Gesprächs. Mehr Platz gibt es mit `--kontext 16384`, das ist aber etwas langsamer. Ausschalten mit `--ohne-statuszeile`.
 
 Tippen und Sprechen laufen in **dieselbe Warteschlange**: Was zuletzt kommt, gewinnt, und Jarvis hört mit dem Alten sofort auf.
 
@@ -198,6 +218,7 @@ Mit `--test` misst Jarvis alles einmal durch und zeigt dir die Zeiten. Probier r
 | `--tempo 1.15` | Stimme spricht schneller (Standard 1,05) |
 | `--ohne-unterbrechen` | Kein Dazwischenreden. **Nimm das, wenn Jarvis sich über die Lautsprecher selbst unterbricht.** |
 | `--empfindlichkeit 0.9` | Dazwischenreden muss deutlicher sein (Standard 0,85) |
+| `--einfach` | Klassische Ausgabe ohne Klickmenü |
 | `--tippen` | Tippen statt sprechen (Antwort kommt trotzdem als Stimme) |
 | `--geraete` | Mikrofone und Lautsprecher anzeigen |
 | `--mikro 2` / `--lautsprecher 3` | Bestimmtes Gerät nehmen |
