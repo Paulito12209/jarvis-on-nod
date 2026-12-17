@@ -253,3 +253,54 @@ def test_goodbye_finishes():
     conv, tts, player, out = make_conv(["Tschüss!"], text="Tschüss Jarvis")
     conv.handle_audio(np.zeros(16000, np.int16)).join(5)
     assert conv.finished.is_set()
+
+
+def test_echo_guard_preserves_interruption_and_expires(monkeypatch):
+    from jarvis_stimme.audio import EchoGuard
+
+    guard = EchoGuard(16000)
+    rng = np.random.default_rng(42)
+    voice = rng.normal(0, 0.1, CHUNK * 24).astype(np.float32)
+    guard.record(voice, True)
+    for i in range(5):
+        echo = (voice[i*CHUNK:(i+1)*CHUNK] * 4000).astype(np.int16)
+        result = guard.filter(echo)
+        if i >= 2:
+            assert not result.any()
+    other = rng.integers(-5000, 5000, CHUNK, dtype=np.int16) + echo
+    assert np.array_equal(guard.filter(other), other)
+    monkeypatch.setattr(time, "monotonic", lambda: guard.last + 1)
+    assert np.array_equal(guard.filter(echo), echo)
+
+
+def test_echo_guard_ignores_silence_and_limits_history():
+    from jarvis_stimme.audio import EchoGuard
+
+    guard = EchoGuard(22050)
+    silent = np.zeros(256, dtype=np.float32)
+    guard.record(silent, False)
+    assert not guard.frames
+    for _ in range(250):
+        guard.record(silent, True)
+    assert guard.samples < guard.limit + len(silent)
+    mic = np.full(CHUNK, 10, dtype=np.int16)
+    assert guard.filter(mic) is mic
+
+
+def test_muting_keeps_text_and_mic(monkeypatch):
+    from jarvis_stimme.audio import Player
+    monkeypatch.setattr(Player, "switch_output", lambda *args: None)
+    player = Player(16000)
+    player.play(np.ones(512))
+    assert player.busy
+    player.set_muted(True)
+    player.play(np.ones(512))
+    assert not player.busy
+    conv, tts, _, out = make_conv(["Die Antwort ist fünfzehn."])
+    conv.player = player
+    conv.handle_audio(np.zeros(16000, np.int16)).join(3)
+    assert conv.listening and conv.history[-1]["content"] == "Die Antwort ist fünfzehn."
+    assert not tts.spoken and not player.busy
+    player.set_muted(False)
+    player.play(np.ones(512))
+    assert player.busy

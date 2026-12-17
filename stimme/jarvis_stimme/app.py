@@ -253,11 +253,16 @@ class Conversation:
             if not self._current(turn) or looks_like_hallucination(text):
                 return
 
-            decision = self.attention.decide(text)
+            decision = self.attention.decide(text, history=() if direct else self.history)
             if direct and decision.answer in ("nein", "fragen"):
                 decision.answer, self.attention.quiet = "ja", False
             if decision.answer == "nein":
-                self.out(f"💤 ({decision.reason}) {text}")
+                if decision.reason == "anderes Gespräch":
+                    self.out("💤 Ich vermute, du sprichst gerade mit jemand anderem.")
+                elif decision.reason == "kein eindeutiger Gesprächsbezug":
+                    self.out("💤 Ich bin unsicher, ob du mich meinst. Sag bei Bedarf meinen Namen.")
+                else:
+                    self.out(f"💤 ({decision.reason}) {text}")
                 self.emit("ignoriert", text=text, grund=decision.reason)
                 return
             self.out(f"🗣️  Du: {text}")
@@ -508,7 +513,7 @@ class Conversation:
         while True:
             my_id, chunk, times = self._tts_q.get()
             try:
-                if my_id != self.turn_id or not chunk:
+                if my_id != self.turn_id or not chunk or getattr(self.player, "muted", False):
                     continue
                 audio = self.tts.synth(chunk)
                 if my_id != self.turn_id:

@@ -1,9 +1,9 @@
 # 🎙️ Jarvis Stimme
 
-**Du redest, Jarvis antwortet sofort mit deutscher Stimme. Alles läuft auf deinem eigenen Computer.**
+**Du sprichst oder tippst. Jarvis antwortet im Chat und liest auf Wunsch vor. Alles läuft auf deinem eigenen Computer.**
 
 Andere Programme warten, bis die KI ihre ganze Antwort fertig geschrieben hat, und lesen sie erst dann vor. Das fühlt sich langsam an.
-Jarvis Stimme fängt schon an zu sprechen, während die KI noch weiterdenkt. Ziel: **die erste Silbe in unter einer Sekunde**, nachdem du aufgehört hast zu reden.
+Mit eingeschaltetem Ton fängt Jarvis schon an zu sprechen, während die KI noch weiterdenkt. Ziel: **die erste Silbe in unter einer Sekunde**, nachdem du aufgehört hast zu reden.
 
 ---
 
@@ -27,8 +27,9 @@ Das Skript macht alles allein: Es prüft Ollama, installiert die Programme (nur 
 
 1. **Namen wählen.** Drücke die Pfeiltasten ↑ und ↓ und bestätige mit Enter. Eine Zahl wählt sofort. Wenn du unsicher bist, lass „Jarvis“ stehen.
 2. **Zuhören einstellen.** Wähle „Mit Jarvis ansprechen“, wenn der Assistent auf seinen Namen warten soll. Das Mikrofon hört in beiden Sprachmodi zu.
-3. **Starten.** Wähle „Sprechen und tippen“ oder „Nur tippen“. Im Tippmodus bleibt das Mikrofon aus und die Spracherkennung wird nicht geladen. Antworten hörst du in beiden Fällen.
-4. **Ausprobieren.** Sag „Jarvis, was kann ich mit Reis und Tomaten kochen?“ oder tippe die Frage und drücke Enter. Über **Menü & Hilfe → Beispielfrage** kannst du bei leerem Eingabefeld eine Frage einsetzen und vor dem Senden ändern.
+3. **Starten.** Wähle „Sprechen und tippen“ oder „Nur tippen“. Im Tippmodus bleibt das Mikrofon aus und die Spracherkennung wird nicht geladen. In beiden Fällen startet das interaktive Terminal **ohne Ton**. Du kannst jede Antwort lesen.
+4. **Ton und Mikrofon steuern.** Mit **Ctrl+O** auf dem Mac oder **F6** unter Windows schaltest du die Stimme ein und aus. **Ctrl+P** auf dem Mac oder **F2** unter Windows pausiert das Zuhören und setzt es wieder fort. Die Tasten wirken nur in Jarvis.
+5. **Ausprobieren.** Sag „Jarvis, was kann ich mit Reis und Tomaten kochen?“ oder tippe die Frage und drücke Enter. Über **Menü & Hilfe → Beispielfrage** kannst du bei leerem Eingabefeld eine Frage einsetzen und vor dem Senden ändern.
 
 Beim ersten Start mit Mikrofon lädt Jarvis die Spracherkennung Whisper (ca. 1,5 GB). Erlaube dem Terminal den Zugriff auf das Mikrofon, wenn macOS danach fragt. Bei aktivierter Websuche können Suchanfragen ins Internet gehen.
 
@@ -38,12 +39,16 @@ Klicke unten auf einen Knopf oder wechsle mit **Tab** zwischen den Knöpfen und 
 |---|---|---|
 | Frage senden | Enter im Eingabefeld | Eine laufende Antwort wird abgebrochen. |
 | Hilfe anzeigen | Esc | Du bekommst Beispiele und Tipps für Bilder und Sprache. |
-| Mikro pausieren oder wieder nutzen | F2 | Jarvis ignoriert Sprache während der Pause. Das Mikrofon bleibt geöffnet. |
+| Mikro pausieren oder wieder nutzen | ⌃P (Mac) oder F2 | Jarvis ignoriert Sprache während der Pause. Das Mikrofon bleibt geöffnet. |
+| Stimme stummschalten oder wieder einschalten | ⌃O (Mac) oder F6 | Mikrofon und Textantwort bleiben aktiv. Mit `--mit-ton` startet die Sitzung mit Sprachausgabe. |
 | Antwort stoppen | F3 | Deine angefangene Frage bleibt erhalten. |
+| Sprachausgabe wählen | F5 · Mehr | Mit ↑ / ↓ den Lautsprecher wählen und mit Enter speichern. Esc bricht ab. |
 | Beenden | F4 | Bestätige mit F4 oder gehe mit Esc zurück. |
 | Ältere Antworten lesen | Bild ↑ / ↓ | Ende springt zurück zur neuesten Nachricht. |
 
-Auf dem Mac brauchst du für F2 bis F4 eventuell zusätzlich **fn**. Mit **Strg + C** beendest du sofort. Der sichtbare Verlauf umfasst die letzten 32.000 Zeichen und verschwindet beim Schließen.
+**Bluetooth** – Verbinde den Lautsprecher vor dem Start. Unter **Mehr** siehst du die aktive Ausgabe. Ein Wechsel gilt sofort für Jarvis und bleibt beim nächsten Start erhalten. Fehlt das Gerät beim Start, nutzt Jarvis den Systemstandard. Wähle „Systemstandard“, um die feste Auswahl zu löschen. Fehlt ein neu verbundenes Gerät in der Liste, starte Jarvis neu.
+
+Beim ersten interaktiven Start wählst du macOS oder Windows. Mit `--einrichten` kannst du diese Wahl ändern. Unter Windows gelten die F-Tasten aus der Tabelle. Unter macOS steht **⌃** für **Control**. Jarvis bietet **⌃B** für eine Beispielfrage im Hilfemenü, **⌃P** für das Mikrofon, **⌃K** für Stopp, **⌃X** zum Beenden und **⌃G** für Mehr. Die F-Tasten funktionieren zusätzlich, je nach Mac mit **fn**. Mit **Strg + C** beendest du sofort. Der sichtbare Verlauf umfasst die letzten 32.000 Zeichen und verschwindet beim Schließen.
 
 Beim nächsten Start ohne Zusatzoptionen kannst du **Name und Zuhören ändern** wählen. Mit `--tippen` startest du direkt im Tippmodus. Mit `--einfach` nutzt du die klassische Ausgabe ohne Klickmenü.
 
@@ -131,13 +136,17 @@ Beim ersten Start wählst du den Namen mit den **Pfeiltasten ↑/↓ und Enter**
     ✏️  Eigenen Namen eingeben
 ```
 
-Die Wahl wird gemerkt. Danach reagiert er nur, wenn du seinen Namen sagst, zum Beispiel „Jarvis, wie wird das Wetter?“.
+Die Wahl wird gemerkt. Im Namensmodus reagiert er nur, wenn du seinen Namen sagst, zum Beispiel „Jarvis, wie wird das Wetter?“.
 Nach einer Antwort bleibt das Gespräch **30 Sekunden offen**: Dann musst du den Namen nicht jedes Mal wiederholen.
 Einfach nur „Jarvis?“ sagen, und er antwortet sofort „Ja?“, ganz ohne Nachdenken.
 
 - „Jarvis, sei mal still“ oder „Jarvis, ich telefoniere“ → Ruhe, bis du ihn wieder beim Namen rufst.
 - Name ändern: `./scripts/jarvis-stimme.sh --einrichten`
 - Auf alles reagieren (wie früher): `--zuhoeren immer`
+
+**Echoschutz** – Jarvis vergleicht das Mikrofon automatisch mit den letzten 0,8 Sekunden seiner eigenen Ausgabe. Bei wiederholter starker Übereinstimmung blendet er die entsprechenden Tonstücke aus. Du kannst weiterhin dazwischenreden. Stark verzerrte Echos oder Stimmen anderer Apps können trotzdem unterbrechen. Der Vergleich läuft lokal im Arbeitsspeicher.
+
+**Kontextmodus** – In der Einrichtung oder mit `--zuhoeren kontext` kannst du typische direkte Fragen ohne Namen stellen. Jarvis prüft lokal den erkannten deutschen Text und seine letzte Antwort. Für kurze Rückfragen gilt das Gesprächsfenster, für offene Fragen und passende Stichwörter bleiben zusätzlich 90 Sekunden. Bei erkennbarer Fremdansprache schließt sich das Fenster. Eine ausdrückliche Ruhepause endet mit dem Namen. Das sind Sprachregeln ohne Sprechererkennung. Ähnliche Fragen an andere Menschen können ebenfalls eine Antwort auslösen. Bei verpassten Fragen hilft die direkte Anrede.
 
 ### 🚦 Der Entscheider: „Ist das für mich?“
 Ein **kleines, blitzschnelles Modell** (bei dir `qwen3.5:2b`) hört mit und entscheidet in Bruchteilen einer Sekunde, ob du gerade mit Jarvis redest.
@@ -215,11 +224,12 @@ Mit `--test` misst Jarvis alles einmal durch und zeigt dir die Zeiten. Probier r
 | `--test` | Alles einmal durchmessen (Stimme, Hören, Denken) |
 | `--modell NAME` | Bestimmtes Ollama-Modell nehmen |
 | `--pause 0.4` | Schneller merken, dass du fertig bist (Standard 0,6 s). Zu klein = Jarvis fällt dir ins Wort. |
+| `--mit-ton` / `--stumm` | Vorlesen ein- oder ausschalten. Das interaktive Terminal startet stumm, der klassische Modus und das Browserfenster mit Ton. |
 | `--tempo 1.15` | Stimme spricht schneller (Standard 1,05) |
 | `--ohne-unterbrechen` | Kein Dazwischenreden. **Nimm das, wenn Jarvis sich über die Lautsprecher selbst unterbricht.** |
 | `--empfindlichkeit 0.9` | Dazwischenreden muss deutlicher sein (Standard 0,85) |
 | `--einfach` | Klassische Ausgabe ohne Klickmenü |
-| `--tippen` | Tippen statt sprechen (Antwort kommt trotzdem als Stimme) |
+| `--tippen` | Tippen ohne Mikrofon |
 | `--geraete` | Mikrofone und Lautsprecher anzeigen |
 | `--mikro 2` / `--lautsprecher 3` | Bestimmtes Gerät nehmen |
 | `--stimme PFAD` | Andere Piper-Stimme (`.onnx`-Datei) |
